@@ -1,8 +1,9 @@
-from itertools import chain, combinations
+from itertools import chain, combinations, permutations
 from typing import (
     Callable,
     Collection,
     Dict,
+    FrozenSet,
     Hashable,
     Optional,
     Set,
@@ -17,10 +18,12 @@ from tqdm.auto import tqdm
 from pgmpy import config
 from pgmpy.base import UndirectedGraph
 from pgmpy.estimators import ExpertKnowledge, StructureEstimator
-from pgmpy.estimators.CITests import ci_registry
+
+# from pgmpy.estimators.CITests import CITestRegistry
 from pgmpy.global_vars import logger
 
 
+# ci_registry = CITestRegistry()
 class BaseConstraintEstimator(StructureEstimator):
     """
     Base class for all constraint-based structure learning algorithms.
@@ -172,7 +175,7 @@ class BaseConstraintEstimator(StructureEstimator):
         # Initialize initial values and structures.
         lim_neighbors = 0
         separating_sets = dict()
-        ci_test = ci_registry.get_test(ci_test, data=self.data)
+        # ci_test = ci_registry.get_test(ci_test, data=self.data)
 
         if expert_knowledge is None:
             expert_knowledge = ExpertKnowledge()
@@ -354,3 +357,43 @@ class BaseConstraintEstimator(StructureEstimator):
             combinations(separating_set_u, lim_neighbors),
             combinations(separating_set_v, lim_neighbors),
         )
+
+    @staticmethod
+    def orient_colliders(
+        skeleton: UndirectedGraph,
+        separating_sets: Dict[FrozenSet, Set],
+        temporal_ordering: Dict[Hashable, int] = None,
+    ):
+        if temporal_ordering is None:
+            temporal_ordering = {}
+
+        # Explicit edge sets
+        undirected_edges = {frozenset(e) for e in skeleton.edges()}
+        directed_edges = set()
+
+        nodes = sorted(skeleton.nodes())
+
+        for X, Y in permutations(nodes, 2):
+            if skeleton.has_edge(X, Y):
+                continue
+
+            sepset = separating_sets.get(frozenset((X, Y)), set())
+
+            for Z in set(skeleton.neighbors(X)) & set(skeleton.neighbors(Y)):
+                if Z in sepset:
+                    continue
+
+                if temporal_ordering:
+                    if not (
+                        temporal_ordering[Z] >= temporal_ordering[X]
+                        and temporal_ordering[Z] >= temporal_ordering[Y]
+                    ):
+                        continue
+
+                # Orient X → Z ← Y
+                undirected_edges.discard(frozenset((X, Z)))
+                undirected_edges.discard(frozenset((Y, Z)))
+
+                directed_edges.add((X, Z))
+                directed_edges.add((Y, Z))
+        return directed_edges, undirected_edges

@@ -275,6 +275,13 @@ class AncestralBase(nx.Graph, _GraphRolesMixin):
         for u, v, u_mark, v_mark in ebunch:
             self.add_edge(u, v, u_mark, v_mark)
 
+    def get_edge_marks(self, u, v):
+        """ """
+        if self.has_edge(u, v):
+            return self.edges[u, v]["marks"]
+        else:
+            raise ValueError(f"There is no edge between {u} and {v}.")
+
     def get_neighbors(self, node, u_type=None, v_type=None):
         """
         Get neighbors of a node with optional edge mark constraints.
@@ -496,6 +503,36 @@ class AncestralBase(nx.Graph, _GraphRolesMixin):
                 queue.extend(self.get_children(current))
         return descendants
 
+    def get_paths(self, u, v, allowed_types):
+        """
+        Returns a list of paths with allowed edge types between nodes u and v.
+
+        Parameters
+        ----------
+        u : Hashable
+            The starting node.
+
+        v : Hashable
+            The ending node.
+
+        allowed_types : iterable of tuple
+            Allowed edge types as tuples of (u_mark, v_mark).
+        """
+
+        paths = nx.all_simple_paths(self, u, v)
+        valid_paths = []
+        for path in paths:
+            for i in range(len(path) - 1):
+                is_valid = True
+                edge_marks = self.get_edge_marks(path[i], path[i + 1])
+                edge_type = (edge_marks[path[i]], edge_marks[path[i + 1]])
+                if edge_type not in allowed_types:
+                    is_valid = False
+                    break
+            if is_valid:
+                valid_paths.append(path)
+        return valid_paths
+
     def get_reachable_nodes(self, node, u_type=None, v_type=None):
         """
         Get all nodes reachable from the given node following edges
@@ -702,24 +739,27 @@ class AncestralBase(nx.Graph, _GraphRolesMixin):
         >>> mag1 == mag3
         False
         """
-        if not isinstance(other, AncestralBase):
+        # import ipdb
+        # ipdb.set_trace()
+        if not isinstance(other, type(self)):
             return False
 
-        self_edges = {
-            (u, v, frozenset(data["marks"].items()))
-            for u, v, data in self.edges(data=True)
-        }
-        other_edges = {
-            (u, v, frozenset(data["marks"].items()))
-            for u, v, data in other.edges(data=True)
-        }
+        # self_edges = {
+        #     (u, v, frozenset(data["marks"].items()))
+        #     for u, v, data in self.edges(data=True)
+        # }
+        # other_edges = {
+        #     (u, v, frozenset(data["marks"].items()))
+        #     for u, v, data in other.edges(data=True)
+        # }
 
-        return (
-            set(self.nodes()) == set(other.nodes())
-            and self_edges == other_edges
-            and self.latents == other.latents
-            and self.get_role_dict() == other.get_role_dict()
-        )
+        # return (
+        #     set(self.nodes()) == set(other.nodes())
+        #     and self_edges == other_edges
+        #     and self.latents == other.latents
+        #     and self.get_role_dict() == other.get_role_dict()
+        # )
+        return nx.utils.misc.graphs_equal(self, other)
 
     def copy(self):
         """
