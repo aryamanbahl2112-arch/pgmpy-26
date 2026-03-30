@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections import deque
 from collections.abc import Callable, Generator, Hashable
 from itertools import combinations, permutations
