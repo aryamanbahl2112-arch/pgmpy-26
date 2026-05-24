@@ -3,7 +3,7 @@ from .ExpertKnowledge import ExpertKnowledge
 from .GES import GES
 from .HillClimbSearch import HillClimbSearch
 from .PC import PC
-from .SortnRegress import SortnRegress
+from .SortnRegress import SortnRegress, Varsortability
 from .TOPIC import TOPIC
 
 __all__ = [
@@ -13,5 +13,6 @@ __all__ = [
     "HillClimbSearch",
     "PC",
     "SortnRegress",
+    "Varsortability",
     "TOPIC",
 ]
