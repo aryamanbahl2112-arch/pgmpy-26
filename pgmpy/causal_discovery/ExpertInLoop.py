@@ -11,7 +11,6 @@ from pgmpy.base import DAG
 from pgmpy.causal_discovery._base import BaseCausalDiscovery
 from pgmpy.ci_tests import get_ci_test
 from pgmpy.global_vars import logger
-from pgmpy.utils import llm_pairwise_orient
 
 
 class ExpertInLoop(BaseCausalDiscovery):
@@ -48,7 +47,7 @@ class ExpertInLoop(BaseCausalDiscovery):
         tries to automatically detect a suitable CI test based on the variable
         types. See :mod:`pgmpy.estimators.CITests` for available tests.
 
-    orientation_fn : callable, default=llm_pairwise_orient
+    orientation_fn : callable, default=None
         A function to determine edge orientation. The function should take at
         least two arguments (the names of the two variables) and return either:
         - A tuple (source, target) representing the directed edge from source
@@ -57,7 +56,12 @@ class ExpertInLoop(BaseCausalDiscovery):
 
         Built-in functions that can be used:
         - `pgmpy.utils.manual_pairwise_orient`: Prompts the user to specify direction.
-        - `pgmpy.utils.llm_pairwise_orient`: Uses an LLM to determine direction.
+
+    pairwise_estimator : pgmpy.causal_discovery estimator, default=None
+        A pairwise causal discovery estimator (e.g. `LLMPairwise`) used to
+        orient each candidate edge. It is fit on the two variables and the
+        edge is read from its `causal_graph_`. Used instead of `orientation_fn`
+        when provided.
 
     orientations : set, default=set()
         A set of edges that will be used as the preferred orientation over
@@ -74,8 +78,8 @@ class ExpertInLoop(BaseCausalDiscovery):
         precedence over temporal ordering.
 
     use_cache : bool, default=True
-        If True, the algorithm caches results from `orientation_fn` and reuses
-        them in future calls instead of querying the orientation function again.
+        If True, the algorithm caches orientation results and reuses them in
+        future calls instead of querying the orientation source again.
 
     show_progress : bool, default=True
         If True, prints information about the running status.
@@ -131,20 +135,18 @@ class ExpertInLoop(BaseCausalDiscovery):
     ExpertInLoop(effect_size_threshold=0.0001,
                  expert_knowledge=Expert Knowledge: ...)
 
-    Using LLM-based orientation (requires API key):
+    Using LLM-based orientation through a pairwise estimator (requires API key):
 
-    >>> from functools import partial
-    >>> from pgmpy.utils import llm_pairwise_orient
+    >>> from pgmpy.causal_discovery import LLMPairwise
     >>> variable_descriptions = {
     ...     "Smoker": "Whether a person smokes",
     ...     "Cancer": "Whether a person has cancer",
     ... }
-    >>> orientation_fn = partial(
-    ...     llm_pairwise_orient,
-    ...     variable_descriptions=variable_descriptions,
+    >>> pairwise_estimator = LLMPairwise(
+    ...     descriptions=variable_descriptions,
     ...     llm_model="gemini/gemini-1.5-flash",
     ... )
-    >>> eil = ExpertInLoop(orientation_fn=orientation_fn)
+    >>> eil = ExpertInLoop(pairwise_estimator=pairwise_estimator)
     >>> eil.fit(df)  # doctest: +SKIP
 
     References
@@ -158,7 +160,8 @@ class ExpertInLoop(BaseCausalDiscovery):
         pval_threshold: float = 0.05,
         effect_size_threshold: float = 0.05,
         ci_test: str | None = None,
-        orientation_fn: Callable = llm_pairwise_orient,
+        orientation_fn: Callable | None = None,
+        pairwise_estimator=None,
         orientations: set[tuple[str, str]] | None = None,
         expert_knowledge=None,
         use_cache: bool = True,
@@ -168,6 +171,7 @@ class ExpertInLoop(BaseCausalDiscovery):
         self.effect_size_threshold = effect_size_threshold
         self.ci_test = ci_test
         self.orientation_fn = orientation_fn
+        self.pairwise_estimator = pairwise_estimator
         self.orientations = orientations
         self.expert_knowledge = expert_knowledge
         self.use_cache = use_cache
@@ -348,7 +352,10 @@ class ExpertInLoop(BaseCausalDiscovery):
             # 1. If `orientations` are provided, use them
             # 2. Check temporal ordering from expert_knowledge
             # 3. Try to use cached orientations if `use_cache=True`
-            # 4. If no cached orientation, call the orientation_fn
+            # 4. If no cached orientation, orient the pair using `pairwise_estimator`
+            #    if provided, otherwise fall back to `orientation_fn`. The cache
+            #    ensures expensive estimators (e.g. LLMPairwise) are not queried
+            #    twice for the same pair.
 
             # Get orientations set (handle None case)
             orientations_set = self.orientations if self.orientations is not None else set()
@@ -371,7 +378,16 @@ class ExpertInLoop(BaseCausalDiscovery):
             elif self.use_cache and (selected_edge.v, selected_edge.u) in self.orientation_cache_:
                 edge_direction = (selected_edge.v, selected_edge.u)
             else:
-                edge_direction = self.orientation_fn(selected_edge.u, selected_edge.v)
+                if self.pairwise_estimator is not None:
+                    self.pairwise_estimator.fit(X[[selected_edge.u, selected_edge.v]])
+                    edges = list(self.pairwise_estimator.causal_graph_.edges())
+                    edge_direction = edges[0] if edges else None
+                elif self.orientation_fn is not None:
+                    edge_direction = self.orientation_fn(selected_edge.u, selected_edge.v)
+                else:
+                    raise ValueError(
+                        "No orientation source provided. Specify either `pairwise_estimator` or `orientation_fn`."
+                    )
                 if self.use_cache is True and edge_direction is not None:
                     self.orientation_cache_.add(edge_direction)
 
